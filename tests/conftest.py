@@ -2,15 +2,21 @@
 
 The content is made up for testing. Only the formats, column layouts and
 SNOMED CT metadata concept identifiers follow the real releases.
+
+Loading and lookups run against a stand-in for Cirro Sheets, in fake_cirro.
 """
 
 import zipfile
 from pathlib import Path
 
 import pytest
+from fake_cirro import FakeCirro
 
+from rddc_dms import db
 from rddc_dms.adapters.rxnorm import CONSO, CUI, REL, SAT
+from rddc_dms.build import build
 from rddc_dms.fetch import upload
+from rddc_dms.sheets import Sheets
 from rddc_dms.store import LocalStore
 
 HP_OBO = """\
@@ -240,3 +246,35 @@ def releases(tmp_path, store) -> LocalStore:
         upload(store, entry(prefix), version, [Path(path)], "MANUAL",
                ["https://example.org"])
     return store
+
+
+@pytest.fixture
+def cirro(tmp_path) -> FakeCirro:
+    return FakeCirro(tmp_path / "cirro")
+
+
+@pytest.fixture
+def sheets(cirro) -> Sheets:
+    """Return the sheets of a project, without waits between job checks."""
+    sheets = Sheets("project", cirro)
+    sheets.poll_interval = 0
+    return sheets
+
+
+@pytest.fixture
+def empty(sheets) -> Sheets:
+    """Return the sheets of a project in which no snapshot is loaded."""
+    db.init_schema(sheets)
+    return sheets
+
+
+@pytest.fixture
+def loaded(releases, sheets) -> Sheets:
+    """Return sheets with two loaded snapshots, in release set test-1."""
+    db.init_schema(sheets)
+    for prefix, version in [("hp", "2026-09-01"), ("snomedct", "2026-09-01")]:
+        snapshot = build(releases, prefix, version)["snapshot"]
+        db.load(sheets, releases, snapshot)
+    db.create_release_set(sheets, "test-1", ["hp/2026-09-01/1",
+                                             "snomedct/2026-09-01/1"])
+    return sheets
