@@ -24,11 +24,13 @@ def get(name: str) -> str | None:
     defaults = {
         # A local directory or an s3://bucket/prefix URL
         "DMS_STORE": str(home() / "store"),
-        "DMS_DATABASE_URL": "postgresql:///rddc_dms",
+        # The ID of the Cirro project whose sheets hold the loaded snapshots
+        "DMS_CIRRO_PROJECT": None,
+        # An OAuth app to sign in to Cirro as, without a prompt
+        "CIRRO_CLIENT_ID": None,
+        "CIRRO_CLIENT_SECRET": None,
         # A URL or local path of the standards registry
         "DMS_REGISTRY": REGISTRY_URL,
-        # JSON file mapping API tokens to {"user": ...}
-        "DMS_TOKENS": str(home() / "tokens.json"),
         "UMLS_API_KEY": None,
     }
     return os.environ.get(name, defaults[name])

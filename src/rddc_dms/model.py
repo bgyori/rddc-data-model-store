@@ -22,6 +22,9 @@ TABLES = {
 NULLABLE = {("term", "name"), ("term", "definition"), ("synonym", "type"),
             ("synonym", "origin")}
 
+# Types of the columns that are not text
+TYPES = {("term", "obsolete"): "BOOLEAN", ("ancestor", "distance"): "INTEGER"}
+
 SUBCLASS_OF = "rdfs:subClassOf"
 SCOPES = {"exact", "broad", "narrow", "related"}
 RELATIONS = {"replaced_by", "merged_into", "consider"}

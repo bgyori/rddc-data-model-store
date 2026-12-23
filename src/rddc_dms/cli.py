@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import click
-import psycopg
+from cirro_api_client.v1.errors import CirroException
 
 from rddc_dms import db
 from rddc_dms.adapters import ADAPTERS
@@ -15,6 +15,7 @@ from rddc_dms.build import build as build_snapshot
 from rddc_dms.fetch import fetch as fetch_release
 from rddc_dms.fetch import upload
 from rddc_dms.registry import load_registry
+from rddc_dms.sheets import SheetsError, open_sheets
 from rddc_dms.store import open_store
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,9 @@ def main():
 
     Settings are read from environment variables: DMS_HOME (local files,
     by default ~/.data/rddc_dms), DMS_STORE (a directory or s3:// URL),
-    DMS_DATABASE_URL, DMS_REGISTRY, DMS_TOKENS and UMLS_API_KEY.
+    DMS_CIRRO_PROJECT (the Cirro project to load into), DMS_REGISTRY and
+    UMLS_API_KEY. Cirro is signed in to as `cirro configure` saved it, or
+    as the OAuth app in CIRRO_CLIENT_ID and CIRRO_CLIENT_SECRET.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # urllib3 logs request URLs, which can contain the UMLS API key
@@ -96,29 +99,27 @@ def list_store():
 
 @main.command(name="init-db")
 def init_db():
-    """Create the database schema."""
-    with db.connect() as conn:
-        db.init_schema(conn)
-    click.echo("Created schema dms")
+    """Create the sheets of the dms namespace in the Cirro project."""
+    _run(db.init_schema, _run(open_sheets))
+    click.echo("Created the sheets of dms")
 
 
 @main.command()
 @click.argument("snapshots", nargs=-1, required=True)
 def load(snapshots):
-    """Load snapshots from the store into the database."""
+    """Load snapshots from the store into the sheets."""
     store = open_store()
-    with db.connect() as conn:
-        for snapshot in snapshots:
-            _run(db.load, conn, store, snapshot)
-            click.echo(f"Loaded {snapshot}")
+    sheets = _run(open_sheets)
+    for snapshot in snapshots:
+        _run(db.load, sheets, store, snapshot)
+        click.echo(f"Loaded {snapshot}")
 
 
 @main.command()
 @click.argument("snapshot")
 def unload(snapshot):
-    """Remove a snapshot from the database. It stays in the store."""
-    with db.connect() as conn:
-        _run(db.unload, conn, snapshot)
+    """Delete a snapshot's rows. The snapshot stays in the store."""
+    _run(db.unload, _run(open_sheets), snapshot)
     click.echo(f"Unloaded {snapshot}")
 
 
@@ -132,8 +133,7 @@ def release():
 @click.argument("snapshots", nargs=-1, required=True)
 def release_create(name, snapshots):
     """Create a release set of loaded snapshots."""
-    with db.connect() as conn:
-        _run(db.create_release_set, conn, name, list(snapshots))
+    _run(db.create_release_set, _run(open_sheets), name, list(snapshots))
     click.echo(f"Created {name}")
 
 
@@ -141,28 +141,15 @@ def release_create(name, snapshots):
 @click.argument("name")
 def release_delete(name):
     """Delete a release set. Its snapshots stay loaded."""
-    with db.connect() as conn:
-        _run(db.delete_release_set, conn, name)
+    _run(db.delete_release_set, _run(open_sheets), name)
     click.echo(f"Deleted {name}")
 
 
 @release.command(name="list")
 def release_list():
     """List release sets and their members."""
-    with db.connect() as conn:
-        click.echo(json.dumps(db.list_release_sets(conn), indent=2))
-
-
-@main.command()
-@click.option("--host", default="127.0.0.1")
-@click.option("--port", default=8000)
-def serve(host, port):
-    """Run the API."""
-    import uvicorn
-
-    from rddc_dms.api import create_app
-
-    uvicorn.run(create_app(), host=host, port=port)
+    release_sets = _run(db.list_release_sets, _run(open_sheets))
+    click.echo(json.dumps(release_sets, indent=2))
 
 
 def _entry(registry: dict, prefix: str) -> dict:
@@ -172,8 +159,8 @@ def _entry(registry: dict, prefix: str) -> dict:
 
 
 def _run(function, *args):
-    """Call a function, showing data errors as an error message."""
+    """Call a function, showing data and Sheets errors as an error message."""
     try:
         return function(*args)
-    except (ValueError, psycopg.IntegrityError) as error:
+    except (ValueError, SheetsError, CirroException) as error:
         raise click.ClickException(str(error)) from None
